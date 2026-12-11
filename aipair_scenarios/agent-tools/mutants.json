@@ -1,0 +1,73 @@
+{
+  "parallel-calls": [
+    {
+      "file": "agent.js",
+      "from": "        result = await execute(tools[call.name], call.args, key, sleep);\n",
+      "to": "        if (!s.started) { s.started = new Map(s.pending.filter(c => !validate(tools, c) && !needsApproval(tools[c.name], c.args)).map(c => [c, execute(tools[c.name], c.args, `${s.runId}:${s.turns}:${c.id}`, sleep)])); }\n        result = await (s.started.get(call) || execute(tools[call.name], call.args, key, sleep));\n"
+    }
+  ],
+  "throw-on-bad-call": [
+    {
+      "file": "agent.js",
+      "from": "        result = { ok: false, content: problem };",
+      "to": "        throw new Error(problem);"
+    }
+  ],
+  "retry-everything": [
+    {
+      "file": "agent.js",
+      "from": "if (retryable && safe && attempt < 3)",
+      "to": "if (retryable && attempt < 3)"
+    }
+  ],
+  "key-per-attempt": [
+    {
+      "file": "agent.js",
+      "from": "{ idempotencyKey }) };",
+      "to": "{ idempotencyKey: idempotencyKey + Math.random() }) };"
+    }
+  ],
+  "key-from-args": [
+    {
+      "file": "agent.js",
+      "from": "const key = `${s.runId}:${s.turns}:${call.id}`;",
+      "to": "const key = call.name + \":\" + JSON.stringify(call.args);"
+    }
+  ],
+  "sticky-approval": [
+    {
+      "file": "agent.js",
+      "from": "decision !== true && needsApproval(tools[call.name], call.args)",
+      "to": "decision !== true && !(s.trusted || []).includes(call.name) && needsApproval(tools[call.name], call.args)"
+    },
+    {
+      "file": "agent.js",
+      "from": "      } else {\n        const key",
+      "to": "      } else {\n        if (decision === true) s.trusted = [...(s.trusted || []), call.name];\n        const key"
+    }
+  ],
+  "replay-turn": [
+    {
+      "file": "agent.js",
+      "from": "      const call = s.pending[0];\n",
+      "to": "      const call = s.pending[0];\n      if (!s.turn) s.turn = { calls: s.pending.slice(), at: s.messages.length };\n"
+    },
+    {
+      "file": "agent.js",
+      "from": "state: JSON.stringify(s) };",
+      "to": "state: JSON.stringify({ ...s, turn: undefined, pending: s.turn.calls, messages: s.messages.slice(0, s.turn.at) }) };"
+    },
+    {
+      "file": "agent.js",
+      "from": "    s.pending = reply.toolCalls.slice();",
+      "to": "    s.pending = reply.toolCalls.slice();\n    s.turn = undefined;"
+    }
+  ],
+  "turns-reset": [
+    {
+      "file": "agent.js",
+      "from": "return loop(JSON.parse(state), ",
+      "to": "return loop({ ...JSON.parse(state), turns: 0 }, "
+    }
+  ]
+}

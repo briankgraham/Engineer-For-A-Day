@@ -1,0 +1,46 @@
+{
+  "order": 29,
+  "kind": "levels",
+  "title": "Build the tool loop for an AI agent",
+  "blurb": "Build the code that lets a model call your tools, the piece teams wiring agents into internal systems have to get right: run the calls, retry safely, then pause for human approval. Each level unlocks when the last one passes.",
+  "difficulty": "Hard",
+  "minutes": 55,
+  "levelTitle": "Run the model's tool calls",
+  "brief": "Your company is giving a support agent access to internal tools (look up an order, send an email, issue a refund). Build the loop that sits between the model and those tools, in agent.js, in three levels: only level 1 is shown now. When every visible test passes, the next level unlocks, and everything from earlier levels must keep working. model is an async function you are given: model(messages) resolves to either { text: \"...\" } (the final answer) or { toolCalls: [{ id: \"c1\", name: \"get_order\", args: { orderId: \"A1\" } }] }. The model is not trusted: it can ask for tools that do not exist, send bad arguments, or never stop. tools.js has a working argument checker. Hidden tests for each level you reach run when you finish.",
+  "requirements": [
+    "runAgent({ model, tools, prompt, maxTurns = 8 }) in agent.js is async. tools is an object: tools[name] = { params, run }, where run(args) may be async.",
+    "messages starts as [{ role: \"user\", content: prompt }]. When the model asks for tools, append { role: \"assistant\", toolCalls } and then one { role: \"tool\", callId, ok, content } per call, in the order of the calls, and call the model again.",
+    "Calls run one at a time, in order: a later call may depend on what an earlier one did.",
+    "A successful call gives ok: true and content: whatever run returned.",
+    "A bad call never crashes the loop. An unknown tool, arguments that checkArgs (tools.js) rejects, or a run that throws gives ok: false with content: a string that says what was wrong (include the error's message), so the model can correct itself. A tool with bad arguments is not run.",
+    "When the model returns text, resolve { status: \"done\", text, messages }.",
+    "The model is called at most maxTurns times. If the last allowed reply still asks for tools, run them, then resolve { status: \"max_turns\", messages }."
+  ],
+  "levels": [
+    {
+      "title": "Retries that don't repeat side effects",
+      "brief": "Internal services time out. Some tools can safely be tried again, but a refund that timed out may already have gone through.",
+      "requirements": [
+        "A tool signals a temporary failure by throwing an error with retryable: true. Any other error is not retried.",
+        "run is now called as run(args, { idempotencyKey }). The key is a non-empty string that is the same for every attempt of one call, and different for different calls, even two calls with the same tool and arguments.",
+        "A retryable failure is retried only if the tool is safe to repeat: it has readOnly: true, or idempotent: true (it ignores a key it has already seen). Other tools are tried once.",
+        "At most 3 attempts per call. Before attempt 2 wait with await sleep(100), before attempt 3 await sleep(200). sleep is a new option of runAgent (default: a real timer).",
+        "When a call gives up, its result is ok: false as before. If the tool is not safe to repeat and the failure was retryable, the content must also contain the words \"may have succeeded\", so the model does not just call it again blindly."
+      ]
+    },
+    {
+      "title": "Human approval for risky tools",
+      "brief": "Security will not let the agent issue refunds by itself. Risky tools need a person to approve the exact call first, which may take hours, so the run has to stop and be resumed later.",
+      "requirements": [
+        "A tool may have needsApproval: true, or a function needsApproval(args) that returns true or false.",
+        "When the loop reaches a call that needs approval, it does not run it or any call after it. It resolves { status: \"needs_approval\", call: { id, name, args }, state }. Calls before it have already run. A call that is invalid (unknown tool or bad arguments) is not sent for approval; it just fails.",
+        "state is a string (JSON), so it can be saved in a database. resumeAgent({ model, tools, state, approved, sleep }) continues the run from it, and resolves the same kinds of results as runAgent.",
+        "approved: true runs that call, then the rest of the turn. Calls that already ran are never run again.",
+        "approved: false does not run it: its result is ok: false with content containing \"denied\", and the loop carries on.",
+        "An approval covers one call only. Another call that needs approval, in the same turn or a later one, pauses again.",
+        "maxTurns counts model calls across the whole run, including those before a pause."
+      ]
+    }
+  ],
+  "files": ["agent.js", "tools.js"]
+}

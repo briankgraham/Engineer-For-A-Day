@@ -17,3 +17,7 @@ Problem: finishing a long system design mock failed with "Bad interview." becaus
 - [ ] **Specific errors.** "Bad interview." says nothing. Have `grade_sd` report which check failed (too many messages, scratchpad too long, bad board) and show it in the UI. `app/features/behavioral.py:41` has the same generic message.
 - [ ] **Retry without losing work.** If grading fails, keep the mock in a "ready to grade" state with a visible retry button (today "Grade again" only exists once a grade was saved).
 - [ ] **Grade trend.** Per-step scores across past mocks so the user sees what to practise.
+
+## ER diagrams for data models (ideas from 2026-12-11)
+
+- [ ] **ER diagrams to describe DB models and associations.** A new System Design feature: draw each problem's entities as tables (fields, primary and foreign keys) joined by their associations (one-to-one, one-to-many, many-to-many with the join table). Could reuse the diagram renderer (`web/sysdesign_diagram.js`), and later let the user draw their own during a mock and have it graded with the board.

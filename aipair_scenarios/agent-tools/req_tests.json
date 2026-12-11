@@ -1,0 +1,53 @@
+{
+ "L1": {
+  "level 1: runs a tool and hands the result back to the model": [
+   1,
+   2,
+   4,
+   6
+  ],
+  "level 1: calls run one at a time, in order": [
+   3
+  ],
+  "level 1: unknown tools and thrown errors are reported to the model": [
+   5
+  ],
+  "level 1: a tool with bad arguments is not run": [
+   5
+  ],
+  "level 1: a model that never stops is cut off after maxTurns": [
+   7
+  ]
+ },
+ "level2": {
+  "level 2: a read-only tool is retried with backoff": [
+   3,
+   4
+  ],
+  "level 2: gives up after 3 attempts": [
+   4
+  ],
+  "level 2: a tool that is not safe to repeat is tried once": [
+   3,
+   5
+  ],
+  "level 2: every attempt of one call uses the same idempotency key": [
+   2
+  ]
+ },
+ "level3": {
+  "level 3: pauses before a risky call, after running the ones before it": [
+   2,
+   3
+  ],
+  "level 3: approving runs the call and the rest of the turn, once each": [
+   4
+  ],
+  "level 3: denying skips the call and tells the model": [
+   5
+  ],
+  "level 3: needsApproval can depend on the arguments": [
+   1
+  ]
+ }
+}
