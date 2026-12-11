@@ -81,6 +81,12 @@ const SD_CARDS=[
 // realtime
 {id:"rt-websocket",topic:"realtime",q:"A persistent two-way connection between browser and server, used for chat and live updates.",a:["websocket","websockets","web socket"],why:"Stateful connections need sticky routing and a pub/sub layer behind them."},
 {id:"rt-polling",topic:"realtime",q:"The client asking the server for updates every few seconds is called ______.",a:["polling","short polling","short-polling"],why:"Simple but wasteful; long polling or SSE cut the empty round trips."},
+// distributed transactions
+{id:"dtx-2pc",topic:"transactions",q:"The protocol where a coordinator asks all participants to prepare, then tells them to commit.",a:["two-phase commit","2pc","two phase commit"],why:"All-or-nothing, but blocks if the coordinator fails."},
+{id:"dtx-saga",topic:"transactions",q:"A series of local transactions where a failure is handled by undoing earlier steps with new actions.",a:["saga","saga pattern","a saga"],why:"No isolation: others see in-between states."},
+{id:"dtx-comp",topic:"transactions",q:"The action that semantically undoes an earlier saga step, such as a refund for a charge.",a:["compensating transaction","compensation","compensating action"],why:"Must be idempotent and retried until it succeeds."},
+{id:"dtx-outbox",topic:"transactions",q:"Writing an event to a table in the same transaction as the data, for a relay to publish later.",a:["transactional outbox","outbox","outbox pattern"],why:"Delivery is at-least-once, so consumers dedupe."},
+{id:"dtx-cdc",topic:"transactions",q:"Streaming a database's change log to other systems.",a:["change data capture","cdc"],why:"A common way to drive an outbox relay."},
 // idempotency
 {id:"idem-key",topic:"idempotency",q:"A unique client-generated value sent with a request so the server can detect and ignore duplicate retries.",a:["idempotency key","idempotency token","an idempotency key"],why:"Store the key with the result and return it for repeats (payments)."},
 {id:"idem-exactlyonce",topic:"idempotency",q:"\"Exactly-once delivery\" is usually achieved in practice as at-least-once delivery plus ______ processing.",a:["idempotent","idempotent processing","deduplicated","dedup","deduplication"],why:"True exactly-once over a network isn't possible; effectively-once is."},

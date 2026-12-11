@@ -21,7 +21,7 @@ Problem: finishing a long system design mock failed with "Bad interview." becaus
 ## Missing topics (gap review 2026-12-11)
 
 - [x] **Contention: many writes to the same row.** Built as the `contention` topic, with timelines and diagrams (`web/sysdesign_sequence.js`).
-- [ ] **Distributed transactions:** two-phase commit, sagas, the outbox pattern.
+- [x] **Distributed transactions:** two-phase commit, sagas, the outbox pattern. Built as the `transactions` topic.
 - [ ] **Reliability patterns:** timeouts, backoff, circuit breakers, backpressure, load shedding.
 - [ ] **Database indexes and storage engines:** B-tree vs LSM, composite and covering indexes.
 - [ ] **Consensus and leader election:** Raft, quorums, leases.
