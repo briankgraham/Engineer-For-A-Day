@@ -18,6 +18,21 @@ Problem: finishing a long system design mock failed with "Bad interview." becaus
 - [ ] **Retry without losing work.** If grading fails, keep the mock in a "ready to grade" state with a visible retry button (today "Grade again" only exists once a grade was saved).
 - [ ] **Grade trend.** Per-step scores across past mocks so the user sees what to practise.
 
+## Missing topics (gap review 2026-12-11)
+
+- [x] **Contention: many writes to the same row.** Built as the `contention` topic, with timelines and diagrams (`web/sysdesign_sequence.js`).
+- [ ] **Distributed transactions:** two-phase commit, sagas, the outbox pattern.
+- [ ] **Reliability patterns:** timeouts, backoff, circuit breakers, backpressure, load shedding.
+- [ ] **Database indexes and storage engines:** B-tree vs LSM, composite and covering indexes.
+- [ ] **Consensus and leader election:** Raft, quorums, leases.
+- [ ] **Hot keys and the celebrity problem** (reads as well as writes).
+- [ ] **Batch and stream processing:** windows, late events, change data capture.
+- [ ] **Multi-region and disaster recovery:** active-active vs active-passive, RPO and RTO.
+- [ ] **Observability:** metrics, logs, traces, SLOs and alerting.
+- [ ] **Security and auth:** sessions vs tokens, authorization, encryption.
+- [ ] **Service architecture:** monolith vs microservices, API gateway, service discovery.
+- [ ] **Geospatial indexing:** geohash, quadtree.
+
 ## ER diagrams for data models (ideas from 2026-12-11)
 
 - [ ] **ER diagrams to describe DB models and associations.** A new System Design feature: draw each problem's entities as tables (fields, primary and foreign keys) joined by their associations (one-to-one, one-to-many, many-to-many with the join table). Could reuse the diagram renderer (`web/sysdesign_diagram.js`), and later let the user draw their own during a mock and have it graded with the board.

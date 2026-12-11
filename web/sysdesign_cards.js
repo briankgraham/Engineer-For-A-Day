@@ -26,6 +26,12 @@ const SD_CARDS=[
 {id:"sql-acid",topic:"sqlnosql",q:"The four guarantees of a relational transaction: atomicity, consistency, isolation, and what?",a:["durability","durable"],why:"ACID. Durability: once committed, it survives a crash."},
 {id:"sql-index",topic:"sqlnosql",q:"The structure (often a B-tree) that makes reads on a column fast at the cost of slower writes and extra storage.",a:["index","an index","database index"],why:"Index for the access patterns you actually have."},
 {id:"sql-denorm",topic:"sqlnosql",q:"Duplicating data across tables or documents to avoid joins and make reads faster.",a:["denormalization","denormalisation","denormalize","denormalizing"],why:"Faster reads, but every copy must be kept in sync on writes."},
+// contention
+{id:"cont-hot",topic:"contention",q:"One row that far more writes target than any other, so adding servers or shards does not help.",a:["hot row","hot key","hotspot","hot spot"],why:"Queue, split or gate the writes."},
+{id:"cont-conditional",topic:"contention",q:"Putting the check inside the write, as in UPDATE ... WHERE stock >= 1. This is a ______ update.",a:["conditional","atomic","atomic conditional","conditional update"],why:"Zero rows changed means you lost."},
+{id:"cont-hold",topic:"contention",q:"Temporarily claiming an item with an expiry while the buyer pays.",a:["reservation","hold","soft hold","soft reservation"],why:"Never hold a database lock during payment."},
+{id:"cont-split",topic:"contention",q:"Splitting one counter into several rows so writers stop competing for one lock.",a:["sharded counter","counter sharding","split counter","sharded counters","bucketing"],why:"Reads must sum the buckets."},
+{id:"cont-order",topic:"contention",q:"To keep events for one order in sequence on a partitioned queue, use the order id as the ______.",a:["partition key","key","partitioning key"],why:"Order holds within a partition only."},
 // concurrency
 {id:"conc-contention",topic:"concurrency",q:"When many transactions compete to modify the same row at the same time, the system has high ______.",a:["contention","high contention"],why:"Contention level decides optimistic vs pessimistic locking."},
 {id:"conc-optimistic",topic:"concurrency",q:"Locking style that lets everyone proceed and checks for a conflict at write time (e.g. with a version column), then retries the loser.",a:["optimistic locking","optimistic concurrency control","optimistic","optimistic lock","occ"],why:"Best at low contention and when work spans a user's think-time."},
