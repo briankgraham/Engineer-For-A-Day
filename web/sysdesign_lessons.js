@@ -728,5 +728,552 @@ contention:{
    "rubric": "Good answers state the invariant (never sell more than 1,000), notice the single hot row, and shed or absorb load before the database (Redis atomic decrement, queue partitioned by product, waiting room, or split counters). They do not hold a database lock during payment; they use a reservation with expiry and handle payment failure or a late payment. They use idempotency keys for retries and double clicks, keep a final database guard or reconciliation if a cache gates stock, and give a concrete reason for rejecting an alternative such as pessimistic or optimistic locking at this load."
   }
  ]
+},
+transactions:{
+ "goal": "Keep several systems consistent when one business action changes all of them, and say what happens when any step fails.",
+ "mins": 25,
+ "blocks": [
+  {
+   "md": "### The problem: paid, but no order\nPlacing an order touches three systems, each with its own database. The obvious code calls them one after another."
+  },
+  {
+   "seq": {
+    "title": "A crash halfway leaves money taken and nothing shipped",
+    "actors": [
+     "Order service",
+     "Inventory",
+     "Payments",
+     "Shipping"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "reserve 1 item"
+     ],
+     [
+      1,
+      0,
+      "reserved"
+     ],
+     [
+      0,
+      2,
+      "charge $120"
+     ],
+     [
+      2,
+      0,
+      "charged"
+     ],
+     [
+      0,
+      null,
+      "service crashes",
+      "bad"
+     ],
+     [
+      3,
+      null,
+      "never hears about it",
+      "bad"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "Nothing rolls back: each system committed its own part. A `try / catch` does not help, because a crashed process runs no catch block.\n\n### Option 0: do not distribute it\nIf orders and inventory can share one database, one ordinary transaction solves this. Say so before reaching for anything below. The patterns here are the price of splitting data apart.\n\n### Option 1: two-phase commit (2PC)\nA coordinator asks every participant to **prepare** (do the work, hold the locks, promise you can commit). Only if all say yes does it tell them to **commit**."
+  },
+  {
+   "seq": {
+    "title": "2PC when it works",
+    "actors": [
+     "Coordinator",
+     "Orders DB",
+     "Inventory DB"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "prepare"
+     ],
+     [
+      0,
+      2,
+      "prepare"
+     ],
+     [
+      1,
+      0,
+      "yes, locked",
+      "ok"
+     ],
+     [
+      2,
+      0,
+      "yes, locked",
+      "ok"
+     ],
+     [
+      0,
+      1,
+      "commit"
+     ],
+     [
+      0,
+      2,
+      "commit"
+     ]
+    ]
+   }
+  },
+  {
+   "seq": {
+    "title": "2PC when the coordinator dies at the worst moment",
+    "actors": [
+     "Coordinator",
+     "Orders DB",
+     "Inventory DB"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "prepare"
+     ],
+     [
+      0,
+      2,
+      "prepare"
+     ],
+     [
+      1,
+      0,
+      "yes, locked"
+     ],
+     [
+      2,
+      0,
+      "yes, locked"
+     ],
+     [
+      0,
+      null,
+      "crashes before deciding",
+      "bad"
+     ],
+     [
+      1,
+      null,
+      "stuck, still holding locks",
+      "bad"
+     ],
+     [
+      2,
+      null,
+      "stuck, still holding locks",
+      "bad"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** truly all-or-nothing, and nobody sees a half-finished state.\n- **Costs:** participants cannot decide alone after saying yes, so they **block** until the coordinator returns. Locks are held across network calls, and one slow participant slows everyone. Payment providers and most third-party APIs cannot take part.\n- **Use when:** you control all the databases and they support it, such as shards inside one database product.\n\n### Option 2: saga\nSplit the action into local transactions that each commit immediately. Give every step a **compensating action** that undoes its effect. If a step fails, run the compensations for the earlier ones, newest first."
+  },
+  {
+   "seq": {
+    "title": "Saga: shipping fails, so earlier steps are undone",
+    "actors": [
+     "Order service",
+     "Inventory",
+     "Payments",
+     "Shipping"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "reserve item"
+     ],
+     [
+      1,
+      0,
+      "ok",
+      "ok"
+     ],
+     [
+      0,
+      2,
+      "charge card"
+     ],
+     [
+      2,
+      0,
+      "ok",
+      "ok"
+     ],
+     [
+      0,
+      3,
+      "create shipment"
+     ],
+     [
+      3,
+      0,
+      "failed: bad address",
+      "bad"
+     ],
+     [
+      0,
+      2,
+      "compensate: refund"
+     ],
+     [
+      0,
+      1,
+      "compensate: release item"
+     ],
+     [
+      0,
+      null,
+      "order = CANCELLED",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** no locks held across services, and it works with third-party APIs.\n- **Costs:** there is **no isolation**. For a moment the item looks sold and the card is charged for an order that will be cancelled. Show that honestly with a status such as `PENDING`.\n- Compensations must be **idempotent** and retried until they succeed. Some things cannot be undone (an email, a shipped parcel), so put those steps **last**.\n- The saga's progress must be saved after every step, so a restarted process knows where to resume.\n\n#### Who drives the saga?\n**Orchestration:** one service holds the steps and tells the others what to do."
+  },
+  {
+   "graph": {
+    "nodes": [
+     {
+      "id": "o",
+      "label": "Order orchestrator",
+      "tech": "saves saga state",
+      "kind": "service"
+     },
+     {
+      "id": "i",
+      "label": "Inventory",
+      "tech": "",
+      "kind": "service"
+     },
+     {
+      "id": "p",
+      "label": "Payments",
+      "tech": "",
+      "kind": "service"
+     },
+     {
+      "id": "s",
+      "label": "Shipping",
+      "tech": "",
+      "kind": "service"
+     }
+    ],
+    "edges": [
+     {
+      "from": "o",
+      "to": "i",
+      "label": "1. reserve",
+      "flow": "write"
+     },
+     {
+      "from": "o",
+      "to": "p",
+      "label": "2. charge",
+      "flow": "write"
+     },
+     {
+      "from": "o",
+      "to": "s",
+      "label": "3. ship",
+      "flow": "write"
+     }
+    ]
+   }
+  },
+  {
+   "md": "**Choreography:** no one is in charge. Each service reacts to the previous one's event."
+  },
+  {
+   "graph": {
+    "nodes": [
+     {
+      "id": "o",
+      "label": "Orders",
+      "tech": "emits OrderPlaced",
+      "kind": "service"
+     },
+     {
+      "id": "i",
+      "label": "Inventory",
+      "tech": "emits ItemReserved",
+      "kind": "service"
+     },
+     {
+      "id": "p",
+      "label": "Payments",
+      "tech": "emits CardCharged",
+      "kind": "service"
+     },
+     {
+      "id": "s",
+      "label": "Shipping",
+      "tech": "",
+      "kind": "service"
+     }
+    ],
+    "edges": [
+     {
+      "from": "o",
+      "to": "i",
+      "label": "OrderPlaced",
+      "flow": "async"
+     },
+     {
+      "from": "i",
+      "to": "p",
+      "label": "ItemReserved",
+      "flow": "async"
+     },
+     {
+      "from": "p",
+      "to": "s",
+      "label": "CardCharged",
+      "flow": "async"
+     }
+    ]
+   }
+  },
+  {
+   "md": "| | Orchestration | Choreography |\n|---|---|---|\n| Where the flow lives | One place, easy to read | Spread across services |\n| Coupling | Orchestrator knows everyone | Services only know events |\n| Debugging a stuck order | Look at the saga state | Trace events across services |\n| Use when | Several steps, compensations matter | Two or three simple steps |\n\n### Option 3: transactional outbox\nA smaller but very common version of the problem: save the order **and** publish an event. They are two systems, so one can happen without the other."
+  },
+  {
+   "seq": {
+    "title": "Dual write: saved, but the event is lost",
+    "actors": [
+     "Order service",
+     "Database",
+     "Queue"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "insert order"
+     ],
+     [
+      1,
+      0,
+      "committed",
+      "ok"
+     ],
+     [
+      0,
+      null,
+      "crashes before publishing",
+      "bad"
+     ],
+     [
+      2,
+      null,
+      "no event, nothing ships",
+      "bad"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "Write the event into an **outbox table in the same local transaction** as the order. A separate relay reads the table and publishes.\n\n```\nBEGIN;\nINSERT INTO orders (id, status) VALUES (91, 'PENDING');\nINSERT INTO outbox (event_id, type, order_id) VALUES ('e-1', 'OrderPlaced', 91);\nCOMMIT;\n```"
+  },
+  {
+   "graph": {
+    "nodes": [
+     {
+      "id": "a",
+      "label": "Order service",
+      "tech": "",
+      "kind": "service"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "tech": "orders + outbox",
+      "kind": "database"
+     },
+     {
+      "id": "r",
+      "label": "Relay",
+      "tech": "polls or reads change log",
+      "kind": "worker"
+     },
+     {
+      "id": "q",
+      "label": "Queue",
+      "tech": "",
+      "kind": "queue"
+     },
+     {
+      "id": "c",
+      "label": "Consumer",
+      "tech": "skips seen event ids",
+      "kind": "worker"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "db",
+      "label": "one transaction",
+      "flow": "write"
+     },
+     {
+      "from": "db",
+      "to": "r",
+      "label": "new rows",
+      "flow": "async"
+     },
+     {
+      "from": "r",
+      "to": "q",
+      "label": "publish",
+      "flow": "async"
+     },
+     {
+      "from": "q",
+      "to": "c",
+      "label": "deliver",
+      "flow": "async"
+     }
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** the event exists exactly when the order does. Uses only an ordinary database transaction.\n- **Costs:** a small delay, a relay to run, and delivery is **at-least-once** (the relay can crash after publishing but before marking the row sent), so consumers must ignore repeats.\n- Reading the database's change log instead of polling is called **change data capture**.\n\n### The timeout problem\nYou ask Payments to charge, and no reply comes. Did it happen?"
+  },
+  {
+   "seq": {
+    "title": "A timeout does not mean it failed",
+    "actors": [
+     "Order service",
+     "Payments"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "charge, key = order-91"
+     ],
+     [
+      1,
+      null,
+      "charge succeeds",
+      "ok"
+     ],
+     [
+      1,
+      0,
+      "reply lost",
+      "bad"
+     ],
+     [
+      0,
+      1,
+      "retry, key = order-91"
+     ],
+     [
+      1,
+      0,
+      "already charged, here it is",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "Retry with the **same idempotency key**, or ask for the status of that key. Never assume failure and compensate blindly. As a safety net, a **reconciliation job** compares your orders with the provider's records and flags mismatches.\n\n### Compare them\n| Approach | All-or-nothing? | Others see partial state? | If something is down | Use when |\n|---|---|---|---|---|\n| One database | Yes | No | The database is the only dependency | The data can live together |\n| Two-phase commit | Yes | No | Everyone blocks | You control every database |\n| Saga | Eventually | Yes | Waits, retries or compensates | Several services or third parties |\n| Outbox | For save + publish | Consumers lag briefly | Events wait in the table | A write must trigger an event |\n\n### How to choose\n1. Can it be **one database**? Do that.\n2. Only need \"save, then tell others\"? **Outbox**.\n3. Several services that each change something? **Saga**, using an outbox to send each step and idempotency keys on every call.\n4. Must never show partial state, and you control all the databases? **2PC**, and say what blocks."
+  },
+  {
+   "tip": "In an interview, walk the failure points: \"if we crash after the charge but before saving, the retry uses the same key, gets the existing charge, and carries on.\" That one sentence shows more than naming the pattern."
+  }
+ ],
+ "parts": [
+  {
+   "id": "q-dual",
+   "type": "quiz",
+   "q": "A service saves an order to its database and then publishes OrderPlaced to a queue. What guarantees the event is not lost if it crashes between the two?",
+   "options": [
+    "Publish first, then save",
+    "Write the event to an outbox table in the same transaction, and publish it from there",
+    "Wrap both calls in try/catch",
+    "Add more queue replicas"
+   ],
+   "answer": 1,
+   "why": "The order and the event commit together or not at all, and the relay keeps trying until it is published. Publishing first just flips the problem: an event for an order that was never saved."
+  },
+  {
+   "id": "q-2pc",
+   "type": "quiz",
+   "q": "In two-phase commit, all participants voted yes and then the coordinator crashed. What do they do?",
+   "options": [
+    "Commit, since everyone agreed",
+    "Roll back after a short timeout",
+    "Wait, holding their locks, until they learn the decision",
+    "Elect the fastest participant to decide"
+   ],
+   "answer": 2,
+   "why": "A participant cannot know whether the coordinator already told someone else to commit, so deciding alone could break atomicity. This blocking is the main cost of 2PC."
+  },
+  {
+   "id": "q-comp",
+   "type": "quiz",
+   "q": "A saga reserves stock, charges a card, then fails to create the shipment. What happens next?",
+   "options": [
+    "The database rolls everything back",
+    "Run the compensations: refund the card, then release the stock",
+    "Leave it for the customer to report",
+    "Restart the saga from the beginning"
+   ],
+   "answer": 1,
+   "why": "The earlier steps already committed, so they must be undone by new actions, newest first. Nothing rolls back by itself."
+  },
+  {
+   "id": "q-order",
+   "type": "quiz",
+   "q": "A saga must reserve a seat, charge the card and email the ticket. Where should the email go?",
+   "options": [
+    "First, so the user knows quickly",
+    "Between reserving and charging",
+    "Last, after the steps that can fail",
+    "It does not matter"
+   ],
+   "answer": 2,
+   "why": "An email cannot be unsent. Put irreversible steps after everything that might force a compensation."
+  },
+  {
+   "id": "q-timeout",
+   "type": "quiz",
+   "q": "A charge request to the payment provider times out. What is the safest next step?",
+   "options": [
+    "Mark the order failed and release the stock",
+    "Retry with a new idempotency key",
+    "Retry with the same idempotency key, or query its status",
+    "Assume it succeeded and ship"
+   ],
+   "answer": 2,
+   "why": "The outcome is unknown. The same key makes the retry safe whether or not the first attempt went through; a new key could charge twice."
+  },
+  {
+   "id": "x-booking",
+   "type": "explain",
+   "title": "Book a trip",
+   "prompt": "A booking reserves a flight, a hotel and then charges the card, each through a different service, two of them third-party. Design it so a failure at any point does not leave the customer half booked. Say what happens on a timeout and what the user sees.",
+   "rubric": "Good answers use a saga (not 2PC, and say why third parties rule it out), list a compensation for each step, order steps so irreversible or hard-to-undo ones come late, persist saga state so a crash can resume, use idempotency keys on every call and treat a timeout as unknown, retry compensations until they succeed with a path for manual review, and show the user a pending status rather than claiming success early."
+  }
+ ]
 }
 };
