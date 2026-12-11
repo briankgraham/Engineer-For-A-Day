@@ -1,0 +1,21 @@
+{
+  "patch-the-hour": [
+    { "file": "scheduler.js", "from": "const { nextRun } = require(\"./schedule\");", "to": "const { nextRun } = require(\"./schedule\");\nconst { offsetAt } = require(\"./tz\");" },
+    { "file": "scheduler.js", "from": "r.nextAt = nextRun(r, now);", "to": "r.nextAt += 86400000 - (offsetAt(r.nextAt + 86400000, r.timeZone) - offsetAt(r.nextAt, r.timeZone));" }
+  ],
+  "store-the-offset": [
+    { "file": "schedule.js", "from": "const wall = utcInstant(date, time);\n", "to": "const wall = utcInstant(date, time);\n  return wall - offsetAt(Date.parse(\"2026-01-01T00:00:00Z\"), timeZone);\n" }
+  ],
+  "server-local-date-math": [
+    { "file": "scheduler.js", "from": "r.nextAt = nextRun(r, now);", "to": "const d = new Date(r.nextAt); d.setDate(d.getDate() + 1); r.nextAt = d.getTime();" }
+  ],
+  "utc-today": [
+    { "file": "schedule.js", "from": "let date = addDays(localParts(after, reminder.timeZone).date, -1);", "to": "let date = new Date(after).toISOString().slice(0, 10);" }
+  ],
+  "one-offset-lookup": [
+    { "file": "schedule.js", "from": "const wall = utcInstant(date, time);\n", "to": "const wall = utcInstant(date, time);\n  return wall - offsetAt(wall, timeZone);\n" }
+  ],
+  "skip-missing-time": [
+    { "file": "schedule.js", "from": "Math.min(...real) : before;", "to": "Math.min(...real) : -Infinity;" }
+  ]
+}

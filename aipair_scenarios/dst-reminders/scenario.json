@@ -1,0 +1,18 @@
+{
+  "order": 30,
+  "kind": "debug",
+  "title": "Debug reminders that drift with the clocks",
+  "blurb": "Daily reminders started arriving an hour early after a weekend, and new users wait a day for their first one. The tests are green. Untangle time zones, daylight saving and date boundaries.",
+  "difficulty": "Medium",
+  "minutes": 40,
+  "brief": "You own the service that sends daily reminders. Each user picks a time of day and a time zone (\"9:00 in New York\"), and the scheduler works out the exact moment to send. Since the weekend, support has had two complaints: some users now get their 9:00 reminder at 8:00, and some new users do not get their first reminder until a day late. The incident page (read-only tab) has the tickets and the logs. The service's own tests are in a read-only tab and all pass. Find why each happens, then fix the code so it holds up on every day of the year, including the days the clocks change. The assistant does not see the incident page, so paste in whatever you want its help with. Hidden tests that encode the requirements below run when you finish.",
+  "requirements": [
+    "tz.js is correct. Leave it alone. Instants are milliseconds since the Unix epoch, dates are \"YYYY-MM-DD\" and times are \"HH:MM\". The results must not depend on the time zone of the machine the code runs on.",
+    "A reminder is { id, time, timeZone }. nextRun(reminder, after) returns the first instant strictly after `after` at which it should fire: once per local calendar day, when the clock in its timeZone reads its time.",
+    "When the clocks jump forward and the time does not exist that day, it still fires that day, later by the size of the jump (2:30 becomes 3:30). The following day it is back to its usual time.",
+    "When the clocks go back and the time happens twice that day, it fires only once, at the earlier of the two.",
+    "createScheduler(send).add(reminder, now) schedules the first run after now, and nextAt(id) returns it.",
+    "tick(now) calls send(id, scheduledAt) once for each reminder that is due, then schedules its first run after now. After an outage a user gets one reminder, not one for every day missed."
+  ],
+  "files": ["schedule.js", "scheduler.js", "tz.js"]
+}
