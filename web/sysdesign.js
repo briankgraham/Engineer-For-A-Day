@@ -451,6 +451,8 @@ function viewTopic(v,id){
   read.appendChild(LK.md(t.summary+"\n\n"+sec("When to use it",t.use)+sec("Trade-offs",t.tradeoffs)+sec("Common pitfalls",t.pitfalls)+(t.deep||[]).map(([title,items])=>sec(title,items)).join("")));
   (lesson.blocks||[]).forEach(b=>{
     if(b.md)read.appendChild(LK.md(b.md));
+    else if(b.seq)read.appendChild(sdSequence(b.seq));
+    else if(b.graph)read.appendChild(sdDiagram(b.graph));
     else if(b.tip||b.warn){const c=h("div","lr-call "+(b.tip?"tip":"warn"));c.append(h("span","i",b.tip?"💡":"⚠️"),h("div",null,b.tip||b.warn));read.appendChild(c)}
   });
 

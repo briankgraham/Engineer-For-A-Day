@@ -3,7 +3,8 @@
 // practice steps that make completion earned.
 //   goal   one sentence, shown under the title
 //   mins   rough time to read and practice
-//   blocks extra teaching after the topic's own sections: {md}, {tip}, {warn}
+//   blocks extra teaching after the topic's own sections: {md}, {tip}, {warn}, {seq} (timeline, sysdesign_sequence.js),
+//          {graph} (architecture diagram, sysdesign_diagram.js)
 //   parts  {id,type:"quiz",q,options[],answer,why}  or  {id,type:"explain",title,prompt,rubric}  (explain is AI-reviewed)
 // Part ids are persisted in sysdesign-progress-v1, so keep them stable.
 const SD_LESSONS={
@@ -109,5 +110,623 @@ replication:{
     {id:"q-split",type:"quiz",q:"What is split brain and how is it prevented?",options:["Two caches disagree; use a longer TTL","Two nodes both believe they are leader; use leader election with fencing/quorum","A table is split across shards; use hashing","Followers fall behind; use sync replication"],answer:1,why:"If a partitioned old leader keeps accepting writes while a new one is elected, data diverges. A quorum-based election plus fencing tokens stops the old leader from writing."},
     {id:"x-repl",type:"explain",title:"Design for read scale and failover",prompt:"A read-heavy service uses one leader and three followers. Explain how reads and writes are routed, what staleness users may see and how you limit it, and what happens when the leader fails.",rubric:"Good answers send writes to the leader and spread reads over followers, acknowledge replication lag and propose read-your-writes or monotonic reads for sessions, choose sync vs async with a stated durability/latency trade-off, and describe failover (detect failure, elect a follower, fence the old leader, repoint clients) including possible loss of unreplicated writes."}
   ]
+},
+contention:{
+ "goal": "Keep many simultaneous writes to the same row correct, in order and fast enough, and explain what each fix costs.",
+ "mins": 30,
+ "blocks": [
+  {
+   "md": "### The problem: two buyers, one item\nThe obvious code reads the stock, checks it, then writes the new value:\n\n```\nstock = SELECT stock FROM products WHERE id = 42\nif stock > 0:\n    UPDATE products SET stock = {stock - 1} WHERE id = 42\n    create_order()\n```"
+  },
+  {
+   "seq": {
+    "title": "Oversell: both buyers see the same 1",
+    "actors": [
+     "Alice",
+     "Database",
+     "Bob"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "read stock"
+     ],
+     [
+      1,
+      0,
+      "1"
+     ],
+     [
+      2,
+      1,
+      "read stock"
+     ],
+     [
+      1,
+      2,
+      "1"
+     ],
+     [
+      0,
+      1,
+      "set stock = 0, create order"
+     ],
+     [
+      2,
+      1,
+      "set stock = 0, create order",
+      "bad"
+     ],
+     [
+      1,
+      null,
+      "1 item, 2 orders",
+      "bad"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "This is a **lost update**: Bob decided using a value that was no longer true when he wrote. Wrapping it in a transaction does not fix it at the default isolation level (READ COMMITTED). Every solution below makes sure **the decision and the write cannot be separated**.\n\n### Solution 1: one conditional write (start here)\nPut the check inside the write. The database locks the row for that one statement, and the second writer re-checks the condition after the first commits.\n\n```\nUPDATE products SET stock = stock - 1\nWHERE id = 42 AND stock >= 1;      -- 1 row changed: you got it. 0 rows: sold out.\n```"
+  },
+  {
+   "seq": {
+    "title": "Conditional write: the second buyer is told no",
+    "actors": [
+     "Alice",
+     "Database",
+     "Bob"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "decrement if stock >= 1"
+     ],
+     [
+      2,
+      1,
+      "decrement if stock >= 1"
+     ],
+     [
+      1,
+      0,
+      "1 row changed",
+      "ok"
+     ],
+     [
+      1,
+      2,
+      "0 rows: sold out",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** simplest, fastest, no retries, no lock held between round trips.\n- **Costs:** only works when the rule fits in one statement. Writers to that row still take turns.\n\n### Solution 2: pessimistic lock\nLock the row, then read, think and write. Others wait their turn.\n\n```\nBEGIN;\nSELECT stock, per_user_limit FROM products WHERE id = 42 FOR UPDATE;\n-- check several rules in code\nUPDATE products SET stock = stock - 1 WHERE id = 42;\nINSERT INTO orders (...);\nCOMMIT;\n```"
+  },
+  {
+   "seq": {
+    "title": "Row lock: Bob waits for Alice",
+    "actors": [
+     "Alice",
+     "Database",
+     "Bob"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "SELECT ... FOR UPDATE"
+     ],
+     [
+      1,
+      0,
+      "locked, stock = 1",
+      "ok"
+     ],
+     [
+      2,
+      1,
+      "SELECT ... FOR UPDATE"
+     ],
+     [
+      2,
+      null,
+      "blocked, waiting"
+     ],
+     [
+      0,
+      1,
+      "stock = 0, COMMIT"
+     ],
+     [
+      1,
+      2,
+      "unlocked, stock = 0"
+     ],
+     [
+      2,
+      null,
+      "sold out",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** easy to reason about; handles rules that span several rows; no wasted work.\n- **Costs:** throughput is 1 / (time the lock is held). At 5 ms that is about **200 purchases per second** for this item, however many servers you add. Waiting requests tie up database connections. Locking several rows in different orders can deadlock, so always lock in a fixed order.\n\n### Solution 3: optimistic lock (version check)\nTake no lock. Remember the version you read, and only write if it has not changed.\n\n```\nSELECT stock, version FROM products WHERE id = 42;          -- stock 5, version 7\nUPDATE products SET stock = 4, version = 8\nWHERE id = 42 AND version = 7;                              -- 0 rows: re-read and retry\n```"
+  },
+  {
+   "seq": {
+    "title": "Version check: the stale write is rejected",
+    "actors": [
+     "Alice",
+     "Database",
+     "Bob"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "read: stock 5, v7"
+     ],
+     [
+      2,
+      1,
+      "read: stock 5, v7"
+     ],
+     [
+      0,
+      1,
+      "write stock 4 if v7"
+     ],
+     [
+      1,
+      0,
+      "ok, now v8",
+      "ok"
+     ],
+     [
+      2,
+      1,
+      "write stock 4 if v7"
+     ],
+     [
+      1,
+      2,
+      "0 rows: version is 8",
+      "bad"
+     ],
+     [
+      2,
+      1,
+      "re-read, retry with v8",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** nothing is held while a user or service is thinking, so it suits edits that span an HTTP round trip (return `409` on conflict).\n- **Costs:** on a hot row it falls apart. If 100 buyers read v7, one wins and 99 retry, then 98, and so on. Retries need a limit and random backoff.\n\n### Solution 4: let the database enforce it\n- **Unique constraint:** one row per thing that can be taken, such as `UNIQUE (event_id, seat_no)` on bookings. The second insert fails. Ideal for seats, usernames, time slots.\n- **SERIALIZABLE isolation:** the database detects transactions that could not have happened one after another and aborts one. It catches rules across many rows (two bookings that each pass an overlap check), but you must retry aborts, and they climb under contention.\n\n### Solution 5: reserve, then pay\nPayment takes seconds, far too long to hold a lock. Take the item with a short write that **expires**, charge outside any transaction, then confirm."
+  },
+  {
+   "seq": {
+    "title": "Hold with expiry: no lock while the card is charged",
+    "actors": [
+     "Buyer",
+     "Order service",
+     "Database",
+     "Payments"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "Buy"
+     ],
+     [
+      1,
+      2,
+      "hold 1, expires in 10 min"
+     ],
+     [
+      2,
+      1,
+      "held",
+      "ok"
+     ],
+     [
+      1,
+      3,
+      "charge (idempotency key)"
+     ],
+     [
+      3,
+      1,
+      "paid"
+     ],
+     [
+      1,
+      2,
+      "HELD to SOLD if not expired"
+     ],
+     [
+      1,
+      0,
+      "confirmed",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "- If payment fails or the buyer leaves, a sweeper returns expired holds to stock.\n- If payment succeeds **after** the hold expired, you must refund or re-reserve. Say this out loud.\n- **Costs:** more states to handle, and stock can look sold out while held items are never bought.\n\n### Solution 6: queue the writes (single writer per item)\nStop making writers compete. Put purchase requests on a queue **partitioned by product id**, so one worker handles one product, in arrival order."
+  },
+  {
+   "graph": {
+    "nodes": [
+     {
+      "id": "u",
+      "label": "Buyers",
+      "tech": "",
+      "kind": "client"
+     },
+     {
+      "id": "api",
+      "label": "Order API",
+      "tech": "returns 202",
+      "kind": "service"
+     },
+     {
+      "id": "q",
+      "label": "Queue",
+      "tech": "partition = product id",
+      "kind": "queue"
+     },
+     {
+      "id": "w",
+      "label": "Worker",
+      "tech": "one per partition",
+      "kind": "worker"
+     },
+     {
+      "id": "db",
+      "label": "Inventory DB",
+      "tech": "",
+      "kind": "database"
+     }
+    ],
+    "edges": [
+     {
+      "from": "u",
+      "to": "api",
+      "label": "buy",
+      "flow": "write"
+     },
+     {
+      "from": "api",
+      "to": "q",
+      "label": "enqueue",
+      "flow": "write"
+     },
+     {
+      "from": "q",
+      "to": "w",
+      "label": "in order",
+      "flow": "async"
+     },
+     {
+      "from": "w",
+      "to": "db",
+      "label": "batch update",
+      "flow": "write"
+     },
+     {
+      "from": "w",
+      "to": "u",
+      "label": "result",
+      "flow": "async"
+     }
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** no lock contention, first come first served, absorbs spikes, and the worker can apply 100 purchases in one write.\n- **Costs:** the answer is asynchronous (the UI shows \"processing\"). One product is capped at one worker's speed. A backlog means people wait for an item that is already gone, so reject early once sold out.\n\n### Solution 7: split the hot row\nTurn one counter of 1,000 into 10 buckets of 100. A buyer decrements a random bucket, and tries another if it is empty."
+  },
+  {
+   "graph": {
+    "nodes": [
+     {
+      "id": "api",
+      "label": "Order service",
+      "tech": "picks a bucket",
+      "kind": "service"
+     },
+     {
+      "id": "a",
+      "label": "Bucket 1",
+      "tech": "stock 100",
+      "kind": "database"
+     },
+     {
+      "id": "b",
+      "label": "Bucket 2",
+      "tech": "stock 100",
+      "kind": "database"
+     },
+     {
+      "id": "c",
+      "label": "Bucket 10",
+      "tech": "stock 100",
+      "kind": "database"
+     }
+    ],
+    "edges": [
+     {
+      "from": "api",
+      "to": "a",
+      "label": "",
+      "flow": "write"
+     },
+     {
+      "from": "api",
+      "to": "b",
+      "label": "",
+      "flow": "write"
+     },
+     {
+      "from": "api",
+      "to": "c",
+      "label": "",
+      "flow": "write"
+     }
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** about 10 times the write throughput, still strongly consistent per bucket.\n- **Costs:** reading the total means summing buckets; the last few items are scattered; buying 3 at once may span buckets.\n\n### Solution 8: gate in memory (flash sales)\nDecrement a Redis counter first. Only the winners ever reach the database."
+  },
+  {
+   "graph": {
+    "nodes": [
+     {
+      "id": "u",
+      "label": "100k buyers",
+      "tech": "",
+      "kind": "client"
+     },
+     {
+      "id": "api",
+      "label": "Order API",
+      "tech": "",
+      "kind": "service"
+     },
+     {
+      "id": "r",
+      "label": "Redis",
+      "tech": "atomic DECR of stock",
+      "kind": "cache"
+     },
+     {
+      "id": "q",
+      "label": "Queue",
+      "tech": "winners only",
+      "kind": "queue"
+     },
+     {
+      "id": "db",
+      "label": "Orders DB",
+      "tech": "source of truth",
+      "kind": "database"
+     }
+    ],
+    "edges": [
+     {
+      "from": "u",
+      "to": "api",
+      "label": "buy",
+      "flow": "write"
+     },
+     {
+      "from": "api",
+      "to": "r",
+      "label": "take 1",
+      "flow": "write"
+     },
+     {
+      "from": "api",
+      "to": "q",
+      "label": "if >= 0",
+      "flow": "async"
+     },
+     {
+      "from": "q",
+      "to": "db",
+      "label": "create order",
+      "flow": "async"
+     }
+    ]
+   }
+  },
+  {
+   "md": "- **Good:** handles far more than a database row can, and rejects the losers almost for free.\n- **Costs:** two sources of truth. If Redis fails over or an order is never written, the counts drift, so keep the database check as the final guard and reconcile.\n\n### Compare them\n| Approach | Hot-row throughput | Buyer gets answer | Main risk | Use when |\n|---|---|---|---|---|\n| Conditional write | High | Immediately | Rule must fit one statement | Default for stock and balances |\n| Pessimistic lock | Low | After waiting | Queues, deadlocks | Several rules or rows together |\n| Optimistic version | Low when hot | Immediately or retry | Retry storms | Conflicts are rare |\n| Unique constraint | High | Immediately | Only expresses uniqueness | Seats, usernames, slots |\n| Reservation with TTL | Medium | Immediately | Expiry vs late payment | Payment or user steps in between |\n| Queue per item | High with batching | Later | Backlog, async UI | Spikes, fairness, strict order |\n| Split counter | Very high | Immediately | Awkward totals | One counter is the bottleneck |\n| Redis gate | Highest | Immediately (provisional) | Drift from database | Flash sales |\n\n### How to choose\n1. Can the rule be **one conditional write or a constraint**? Do that.\n2. Needs several rows or complex checks, with modest traffic? **Lock them**, in a fixed order.\n3. Conflicts rare, or a user is editing in between? **Version check**.\n4. A slow external step in the middle? **Reservation with expiry**.\n5. One row still too hot? **Queue**, **split** it, or **gate** it.\n\nThese combine. A ticket sale often uses a waiting room, then a Redis gate, then a reservation backed by a unique constraint.\n\n### Ordering: when writes arrive in the wrong order\nLocks stop writes from overlapping. They do **not** make them arrive in the right order. Retries, multiple consumers and network delays can deliver an older change last."
+  },
+  {
+   "seq": {
+    "title": "An older update overwrites a newer one",
+    "actors": [
+     "Order service",
+     "Network",
+     "Shipping DB"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "v1: address = Oak St"
+     ],
+     [
+      0,
+      1,
+      "v2: address = Elm St"
+     ],
+     [
+      1,
+      2,
+      "v2 arrives first",
+      "ok"
+     ],
+     [
+      1,
+      2,
+      "v1 arrives late (retried)",
+      "bad"
+     ],
+     [
+      2,
+      null,
+      "parcel goes to Oak St",
+      "bad"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "| Fix | How | Trade-off |\n|---|---|---|\n| Version guard | `UPDATE ... SET ..., version = 2 WHERE id = ? AND version < 2` | Easy; the stale write is dropped, so each message must carry the full state |\n| Sequence per key | Apply only `last + 1`; hold or retry anything further ahead | Works for deltas like +1 / -1; a missing message stalls that key |\n| Partition by key | All events for one order go to the same partition, one consumer | Order guaranteed per key only, never globally; a hot key limits throughput |\n| State machine | Reject impossible moves, such as SHIPPED back to PAID | A good safety net, not enough alone |"
+  },
+  {
+   "tip": "Do not order by wall-clock timestamps from different servers. Their clocks disagree, so \"last write wins\" can keep the older write. Use a version or sequence number issued by whoever owns the data."
+  },
+  {
+   "md": "### Purchasing: the same order twice\nThe buyer double-clicks, or the request times out and the app retries. Nothing is concurrent in a way a stock lock would catch: it is two valid purchases unless you can tell they are the same one."
+  },
+  {
+   "seq": {
+    "title": "Idempotency key: the retry does not buy again",
+    "actors": [
+     "Buyer",
+     "Order service",
+     "Database"
+    ],
+    "steps": [
+     [
+      0,
+      1,
+      "buy, key = abc"
+     ],
+     [
+      1,
+      2,
+      "save order + key abc"
+     ],
+     [
+      1,
+      0,
+      "response lost",
+      "bad"
+     ],
+     [
+      0,
+      1,
+      "retry, key = abc"
+     ],
+     [
+      1,
+      2,
+      "key abc already used"
+     ],
+     [
+      1,
+      0,
+      "return the original order",
+      "ok"
+     ]
+    ]
+   }
+  },
+  {
+   "md": "Create the key once on the client per purchase attempt, and store it under a **unique constraint in the same transaction** as the order. Pass a key to the payment provider too, so a retried charge is not a second charge."
+  },
+  {
+   "warn": "A strong answer names all three problems separately: concurrency (two people, one item), ordering (changes applied out of sequence) and duplicates (one person, two requests). Each needs its own fix."
+  }
+ ],
+ "parts": [
+  {
+   "id": "q-lost",
+   "type": "quiz",
+   "q": "Two requests each read stock = 1 inside their own READ COMMITTED transaction, then each writes stock = 0 and creates an order. What fixes it with the least machinery?",
+   "options": [
+    "Add more app servers",
+    "UPDATE ... SET stock = stock - 1 WHERE id = ? AND stock >= 1, and check the row count",
+    "Cache the stock value in memory on each server",
+    "Retry the transaction if it is slow"
+   ],
+   "answer": 1,
+   "why": "The condition and the write happen as one statement, so the second request re-checks after the first commits and changes no rows. A plain transaction alone did not stop the lost update."
+  },
+  {
+   "id": "q-hot",
+   "type": "quiz",
+   "q": "A flash sale sends 20,000 purchase attempts per second at one product row. Which approach copes worst?",
+   "options": [
+    "A Redis counter in front of the database",
+    "A queue partitioned by product id",
+    "Optimistic locking with retries",
+    "Splitting the stock into buckets"
+   ],
+   "answer": 2,
+   "why": "Almost every optimistic attempt reads a version that is already stale, so most work is thrown away and retries add even more load. The others reduce or remove the competition for one row."
+  },
+  {
+   "id": "q-lock",
+   "type": "quiz",
+   "q": "A row lock is held for 10 ms per purchase. About how many purchases per second can one product take?",
+   "options": [
+    "10",
+    "100",
+    "1,000",
+    "As many as you have app servers"
+   ],
+   "answer": 1,
+   "why": "Writers go one at a time, so 1 second / 10 ms = 100. Adding servers only lengthens the line."
+  },
+  {
+   "id": "q-order",
+   "type": "quiz",
+   "q": "Address updates for an order can be retried and arrive out of order. What stops an old address from winning?",
+   "options": [
+    "A pessimistic lock on the row",
+    "Each update carries a version, and is applied only if it is newer than the stored one",
+    "Sorting by the receiving server's clock",
+    "A bigger queue"
+   ],
+   "answer": 1,
+   "why": "A lock only stops overlap; the late, older write would still apply afterwards. A version from the source says which change is newer."
+  },
+  {
+   "id": "q-dup",
+   "type": "quiz",
+   "q": "A buyer's app times out and retries a purchase. Stock updates are already atomic. What else is needed?",
+   "options": [
+    "Nothing, the atomic update covers it",
+    "An idempotency key stored with a unique constraint",
+    "A distributed lock on the user",
+    "SERIALIZABLE isolation"
+   ],
+   "answer": 1,
+   "why": "Both requests are individually valid, so atomic stock handling happily sells two. The key identifies them as one purchase."
+  },
+  {
+   "id": "x-flash",
+   "type": "explain",
+   "title": "Design a flash sale",
+   "prompt": "1,000 units of a sneaker go on sale at noon and 200,000 people hit Buy in the first minute. Payment takes about 3 seconds. How do you avoid overselling and keep the site up? Name the trade-offs of your choice and one alternative you rejected.",
+   "rubric": "Good answers state the invariant (never sell more than 1,000), notice the single hot row, and shed or absorb load before the database (Redis atomic decrement, queue partitioned by product, waiting room, or split counters). They do not hold a database lock during payment; they use a reservation with expiry and handle payment failure or a late payment. They use idempotency keys for retries and double clicks, keep a final database guard or reconciliation if a cache gates stock, and give a concrete reason for rejecting an alternative such as pessimistic or optimistic locking at this load."
+  }
+ ]
 }
 };
