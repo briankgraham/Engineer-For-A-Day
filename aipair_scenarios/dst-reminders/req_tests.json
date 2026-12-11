@@ -1,0 +1,10 @@
+{
+ "L1": {
+  "a reminder later today fires today": [2],
+  "a reminder whose time has passed fires tomorrow": [2],
+  "the next run is strictly after the given instant": [2],
+  "uses the reminder's own time zone": [2],
+  "tick sends a due reminder once and schedules the next day": [5, 6],
+  "tick sends nothing before a reminder is due": [6]
+ }
+}
